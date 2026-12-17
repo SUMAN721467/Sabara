@@ -196,11 +196,16 @@ export const Route = createFileRoute("/api/users/orders")({
               return Response.json({ success: false, error: updateError.message }, { status: 500 });
             }
 
-            // Trigger return_requested email notifications asynchronously
+            // Trigger return_requested email notifications (await so serverless runtimes complete the API call)
             const origin = new URL(request.url).origin;
-            sendActivityEmail("return_requested", orderId, supabase, origin).catch((e) => {
+            try {
+              const emailRes = await sendActivityEmail("return_requested", orderId, supabase, origin);
+              if (!emailRes.success) {
+                console.error("[users/orders PUT return email dispatch warning]", emailRes);
+              }
+            } catch (e) {
               console.error("[users/orders PUT return email dispatch error]", e);
-            });
+            }
 
             return Response.json({ success: true, message: "Return requested successfully" });
           } else {
@@ -224,11 +229,16 @@ export const Route = createFileRoute("/api/users/orders")({
               return Response.json({ success: false, error: updateError.message }, { status: 500 });
             }
 
-            // Trigger customer_cancelled email notifications asynchronously
+            // Trigger customer_cancelled email notifications (await so serverless runtimes complete the API call)
             const origin = new URL(request.url).origin;
-            sendActivityEmail("customer_cancelled", orderId, supabase, origin).catch((e) => {
+            try {
+              const emailRes = await sendActivityEmail("customer_cancelled", orderId, supabase, origin);
+              if (!emailRes.success) {
+                console.error("[users/orders PUT cancel email dispatch warning]", emailRes);
+              }
+            } catch (e) {
               console.error("[users/orders PUT cancel email dispatch error]", e);
-            });
+            }
 
             return Response.json({ success: true, message: "Order cancelled successfully" });
           }

@@ -216,9 +216,14 @@ export const Route = createFileRoute("/api/admin/orders")({
 
           if (activityType) {
             const origin = new URL(request.url).origin;
-            sendActivityEmail(activityType, id, supabase, origin).catch((e) => {
+            try {
+              const emailRes = await sendActivityEmail(activityType, id, supabase, origin);
+              if (!emailRes.success) {
+                console.error(`[api/admin/orders PUT email dispatch warning]`, emailRes);
+              }
+            } catch (e) {
               console.error(`[api/admin/orders PUT email dispatch error]`, e);
-            });
+            }
           }
 
           const { data: dbOrders, error: ordersError } = await supabase

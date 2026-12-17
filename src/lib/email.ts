@@ -37,7 +37,15 @@ interface EmailPayload {
   origin?: string;
 }
 
-const ADMIN_EMAIL = "contact.sabara@gmail.com";
+function getAdminEmails(): string[] {
+  const raw = process.env.ADMIN_EMAILS || process.env.VITE_ADMIN_EMAILS || "contact.sabara@gmail.com";
+  const emails = raw
+    .replace(/['"]/g, "")
+    .split(",")
+    .map((e) => e.trim())
+    .filter(Boolean);
+  return emails.length > 0 ? emails : ["contact.sabara@gmail.com"];
+}
 
 // Common helper to format currency to INR (₹)
 const formatVal = (val: number) => {
@@ -90,14 +98,22 @@ function buildItemsHtml(items: any[]) {
     .join("");
 }
 
-// Universal Email Dispatcher with SMTP / Resend API / Local Preview fallbacks
-export async function dispatchEmail({ to, subject, html }: { to: string; subject: string; html: string }) {
-  const host = process.env.SMTP_HOST;
-  const user = process.env.SMTP_USER;
-  const pass = process.env.SMTP_PASS;
+// Universal Email Dispatcher with SMTP / Brevo API / Local Preview fallbacks
+export async function dispatchEmail({ to, subject, html }: { to: string | string[]; subject: string; html: string }) {
+  const recipients = (Array.isArray(to) ? to : [to])
+    .map((e) => e.trim())
+    .filter(Boolean);
+
+  if (recipients.length === 0) {
+    return { success: false, error: "No recipient email address provided." };
+  }
+
+  const host = process.env.SMTP_HOST?.replace(/['"]/g, "").trim();
+  const user = process.env.SMTP_USER?.replace(/['"]/g, "").trim();
+  const pass = process.env.SMTP_PASS?.replace(/['"]/g, "").trim();
   const port = process.env.SMTP_PORT ? Number(process.env.SMTP_PORT) : 587;
   const secure = process.env.SMTP_SECURE === "true";
-  const from = process.env.SMTP_FROM || process.env.RESEND_FROM_EMAIL || "Sabara <onboarding@resend.dev>";
+  const from = (process.env.SMTP_FROM || process.env.RESEND_FROM_EMAIL || "Sabara <onboarding@resend.dev>").replace(/['"]/g, "").trim();
 
   // 1. Try sending via SMTP (Nodemailer) if configured
   if (host && user && pass) {
@@ -112,22 +128,22 @@ export async function dispatchEmail({ to, subject, html }: { to: string; subject
 
       await transporter.sendMail({
         from,
-        to,
+        to: recipients.join(", "),
         subject,
         html
       });
-      console.log(`[Email Service] Sent email to ${to} via SMTP`);
+      console.log(`[Email Service] Sent email to ${recipients.join(", ")} via SMTP`);
       return { success: true, method: "SMTP" };
     } catch (smtpErr: any) {
-      console.error("[Email Service] SMTP dispatch failed. Falling back to Resend...", smtpErr.message);
+      console.error("[Email Service] SMTP dispatch failed. Falling back to Brevo API...", smtpErr.message);
     }
   }
 
   // 2. Try sending via Brevo API if configured
-  const brevoApiKey = process.env.BREVO_API_KEY;
+  const brevoApiKey = process.env.BREVO_API_KEY?.replace(/['"]/g, "").trim();
   if (brevoApiKey) {
     try {
-      const fromEmail = process.env.BREVO_FROM_EMAIL || "admin@sabara.in";
+      const fromEmail = (process.env.BREVO_FROM_EMAIL || "admin@sabara.in").replace(/['"]/g, "").trim();
       const fromName = "Sabara";
 
       const res = await fetch("https://api.brevo.com/v3/smtp/email", {
@@ -139,7 +155,7 @@ export async function dispatchEmail({ to, subject, html }: { to: string; subject
         },
         body: JSON.stringify({
           sender: { name: fromName, email: fromEmail },
-          to: [{ email: to }],
+          to: recipients.map((email) => ({ email })),
           subject,
           htmlContent: html
         })
@@ -150,7 +166,7 @@ export async function dispatchEmail({ to, subject, html }: { to: string; subject
         throw new Error(`Brevo API returned status ${res.status}: ${text}`);
       }
 
-      console.log(`[Email Service] Sent email to ${to} via Brevo API`);
+      console.log(`[Email Service] Sent email to ${recipients.join(", ")} via Brevo API`);
       return { success: true, method: "Brevo" };
     } catch (brevoErr: any) {
       console.error("[Email Service] Brevo API fallback failed", brevoErr.message);
@@ -307,7 +323,7 @@ export async function sendOrderEmails({ order, items, origin }: EmailPayload) {
 
   // Asynchronously dispatch both emails
   const custPromise = dispatchEmail({ to: custEmail, subject: `Order Confirmation - ${orderNum}`, html: customerHtml });
-  const adminPromise = dispatchEmail({ to: ADMIN_EMAIL, subject: `🚨 Alert: New Order Placed - ${orderNum}`, html: adminHtml });
+  const adminPromise = dispatchEmail({ to: getAdminEmails(), subject: `🚨 Alert: New Order Placed - ${orderNum}`, html: adminHtml });
   
   const [custRes, adminRes] = await Promise.all([custPromise, adminPromise]);
   return {
@@ -378,7 +394,7 @@ export async function sendActivityEmail(
         customerSubject = `Update on Order ${orderNum} - Status: ${status}`;
         
         let trackingDetails = "";
-        if (status === "Shipped" && courier && trackingNumber) {
+        if ((status === "Shipped" || status === "Out for Delivery" || status === "Delivered") && courier && trackingNumber) {
           trackingDetails = `
             <div style="background-color: #faf7f2; border: 1px solid #f1ece4; border-radius: 8px; padding: 16px; margin: 20px 0; text-align: center;">
               <div style="font-size: 11px; text-transform: uppercase; color: #8c857b; font-weight: 600; letter-spacing: 0.1em;">Delivery Carrier & Tracking</div>
@@ -518,7 +534,7 @@ export async function sendActivityEmail(
     const fullAdminHtml = buildBrandedHtml(adminBody, true);
 
     const custPromise = dispatchEmail({ to: custEmail, subject: customerSubject, html: fullCustomerHtml });
-    const adminPromise = dispatchEmail({ to: ADMIN_EMAIL, subject: adminSubject, html: fullAdminHtml });
+    const adminPromise = dispatchEmail({ to: getAdminEmails(), subject: adminSubject, html: fullAdminHtml });
 
     const [custRes, adminRes] = await Promise.all([custPromise, adminPromise]);
     

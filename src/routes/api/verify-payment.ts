@@ -160,14 +160,19 @@ export const Route = createFileRoute("/api/verify-payment")({
             price: Number(item.price)
           }));
 
-          // Send confirmation emails
-          sendOrderEmails({
-            order: orderPayload,
-            items: itemsPayload,
-            origin: origin || new URL(request.url).origin
-          }).catch((err) => {
+          // Send confirmation emails (await so serverless runtimes complete the API call before returning)
+          try {
+            const emailRes = await sendOrderEmails({
+              order: orderPayload,
+              items: itemsPayload,
+              origin: origin || new URL(request.url).origin
+            });
+            if (!emailRes.success) {
+              console.error("[api/verify-payment email dispatch warning]", emailRes);
+            }
+          } catch (err) {
             console.error("[api/verify-payment email dispatch failed]", err);
-          });
+          }
 
           return Response.json({
             success: true,
